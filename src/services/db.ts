@@ -8,12 +8,14 @@ import {
   ContainerStatus,
   ContainerStats,
 } from '../types';
+import { InitialContainerSpec } from '../data/initialContainers';
 
 const DB_NAME = 'ControlDescargaContenedoresDB';
 const DB_VERSION = 1;
 
 class IndexedDBStorage {
   private dbPromise: Promise<IDBDatabase> | null = null;
+  private preloadMutex: Promise<unknown> = Promise.resolve();
 
   private getDB(): Promise<IDBDatabase> {
     if (this.dbPromise) return this.dbPromise;
@@ -234,6 +236,258 @@ class IndexedDBStorage {
     };
     await this.saveContainer(updated);
     return updated;
+  }
+
+  async preloadInitialContainers(specs: InitialContainerSpec[]): Promise<{
+    created: Array<{ code: string; references: number; packages: number; units: number }>;
+    skippedExisting: string[];
+    warnings: string[];
+  }> {
+    const run = async () => {
+      const warnings: string[] = [];
+      const validatedSpecs: Array<{
+        spec: InitialContainerSpec;
+        normalizedItems: Array<{
+          reference: string;
+          expectedPackages: number;
+          unitsPerPackage?: number;
+          expectedUnits: number;
+          description: string;
+        }>;
+      }> = [];
+
+      for (const spec of specs) {
+        const seenRefs = new Set<string>();
+        let duplicateRef = '';
+        let invalidRowMsg = '';
+        let actualPackages = 0;
+        let actualUnits = 0;
+
+        const normalizedItems: Array<{
+          reference: string;
+          expectedPackages: number;
+          unitsPerPackage?: number;
+          expectedUnits: number;
+          description: string;
+        }> = [];
+
+        for (const item of spec.items) {
+          const normRef = normalizeReference(item.reference);
+          if (!normRef) {
+            invalidRowMsg = 'referencia vacía';
+            break;
+          }
+          if (seenRefs.has(normRef)) {
+            duplicateRef = normRef;
+            break;
+          }
+          if (
+            !Number.isInteger(item.expectedPackages) ||
+            item.expectedPackages <= 0
+          ) {
+            invalidRowMsg = `bultos inválidos en ${normRef}`;
+            break;
+          }
+          if (
+            typeof item.expectedUnits !== 'number' ||
+            !Number.isFinite(item.expectedUnits) ||
+            item.expectedUnits < 0
+          ) {
+            invalidRowMsg = `unidades totales inválidas en ${normRef}`;
+            break;
+          }
+          if (
+            item.unitsPerPackage !== undefined &&
+            (!Number.isFinite(item.unitsPerPackage) || item.unitsPerPackage <= 0)
+          ) {
+            invalidRowMsg = `unidades por caja inválidas en ${normRef}`;
+            break;
+          }
+
+          seenRefs.add(normRef);
+          actualPackages += item.expectedPackages;
+          actualUnits += item.expectedUnits;
+
+          const normalizedItem: {
+            reference: string;
+            expectedPackages: number;
+            unitsPerPackage?: number;
+            expectedUnits: number;
+            description: string;
+          } = {
+            reference: normRef,
+            expectedPackages: item.expectedPackages,
+            expectedUnits: item.expectedUnits,
+            description: item.description,
+          };
+
+          if (item.unitsPerPackage !== undefined) {
+            normalizedItem.unitsPerPackage = item.unitsPerPackage;
+          }
+
+          normalizedItems.push(normalizedItem);
+        }
+
+        if (duplicateRef) {
+          warnings.push(
+            `No se precargó "${spec.code}" (${spec.documentNumber}): referencia duplicada (${duplicateRef}).`
+          );
+          continue;
+        }
+
+        if (invalidRowMsg) {
+          warnings.push(
+            `No se precargó "${spec.code}" (${spec.documentNumber}): dato inválido (${invalidRowMsg}).`
+          );
+          continue;
+        }
+
+        const actualRefs = normalizedItems.length;
+        const { references: expRefs, packages: expPkgs, units: expUnits } = spec.expectedTotals;
+
+        if (
+          actualRefs !== expRefs ||
+          actualPackages !== expPkgs ||
+          actualUnits !== expUnits
+        ) {
+          warnings.push(
+            `No se precargó "${spec.code}" (${spec.documentNumber}) porque los totales no coinciden: esperado ${expRefs} referencias / ${expPkgs} bultos / ${expUnits} unidades; cargado ${actualRefs} referencias / ${actualPackages} bultos / ${actualUnits} unidades.`
+          );
+          continue;
+        }
+
+        validatedSpecs.push({ spec, normalizedItems });
+      }
+
+      if (validatedSpecs.length === 0) {
+        return { created: [], skippedExisting: [], warnings };
+      }
+
+      const db = await this.getDB();
+
+      return new Promise<{
+        created: Array<{ code: string; references: number; packages: number; units: number }>;
+        skippedExisting: string[];
+        warnings: string[];
+      }>((resolve, reject) => {
+        const tx = db.transaction(['containers', 'references'], 'readwrite');
+        const cStore = tx.objectStore('containers');
+        const rStore = tx.objectStore('references');
+
+        const created: Array<{
+          code: string;
+          references: number;
+          packages: number;
+          units: number;
+        }> = [];
+        const skippedExisting: string[] = [];
+
+        const getAllReq = cStore.getAll();
+
+        getAllReq.onsuccess = () => {
+          const allContainers = (getAllReq.result as Container[]) || [];
+          const now = new Date().toISOString();
+
+          for (const { spec, normalizedItems } of validatedSpecs) {
+            const specCodeNorm = normalizeContainerCode(spec.code);
+            const specDocNorm = spec.documentNumber
+              ? normalizeContainerCode(spec.documentNumber)
+              : '';
+            const specPhysNorm = spec.physicalContainer
+              ? normalizePhysicalContainer(spec.physicalContainer)
+              : '';
+
+            const existingMatch = allContainers.find((c) => {
+              if (c.id === spec.id) return true;
+              const cCodeNorm = normalizeContainerCode(c.code);
+              const cDocNorm = c.documentNumber
+                ? normalizeContainerCode(c.documentNumber)
+                : '';
+              const cPhysNorm = c.physicalContainer
+                ? normalizePhysicalContainer(c.physicalContainer)
+                : '';
+
+              if (cCodeNorm && cCodeNorm === specCodeNorm) return true;
+              if (specDocNorm && cDocNorm && cDocNorm === specDocNorm) return true;
+              if (specDocNorm && cCodeNorm && cCodeNorm === specDocNorm) return true;
+              if (specCodeNorm && cDocNorm && cDocNorm === specCodeNorm) return true;
+              if (specPhysNorm && cPhysNorm && cPhysNorm === specPhysNorm) return true;
+              if (specPhysNorm && cCodeNorm && normalizePhysicalContainer(c.code) === specPhysNorm) {
+                return true;
+              }
+              return false;
+            });
+
+            if (existingMatch) {
+              skippedExisting.push(spec.code);
+              continue;
+            }
+
+            const newContainer: Container = {
+              id: spec.id,
+              code: spec.code,
+              line: spec.line,
+              documentNumber: spec.documentNumber,
+              physicalContainer: spec.physicalContainer,
+              createdAt: now,
+              startedAt: null,
+              completedAt: null,
+              status: 'SIN_INICIAR',
+              archived: false,
+              archivedAt: null,
+            };
+
+            cStore.put(newContainer);
+
+            normalizedItems.forEach((item, index) => {
+              const refItem: ReferenceItem = {
+                id: `ref_${spec.id}_${index}_${item.reference}`,
+                containerId: spec.id,
+                reference: item.reference,
+                expectedPackages: item.expectedPackages,
+                registeredPackages: 0,
+                status: 'PENDIENTE',
+                lastUpdated: now,
+                expectedUnits: item.expectedUnits,
+                expectedPieces: item.expectedUnits,
+                description: item.description,
+              };
+
+              if (item.unitsPerPackage !== undefined) {
+                refItem.unitsPerPackage = item.unitsPerPackage;
+                refItem.piecesPerPackage = item.unitsPerPackage;
+              }
+
+              rStore.put(refItem);
+            });
+
+            allContainers.push(newContainer);
+            created.push({
+              code: spec.code,
+              references: spec.expectedTotals.references,
+              packages: spec.expectedTotals.packages,
+              units: spec.expectedTotals.units,
+            });
+          }
+        };
+
+        getAllReq.onerror = () => {
+          reject(getAllReq.error);
+        };
+
+        tx.oncomplete = () => {
+          resolve({ created, skippedExisting, warnings });
+        };
+
+        tx.onerror = () => {
+          reject(tx.error);
+        };
+      });
+    };
+
+    const next = this.preloadMutex.then(run, run);
+    this.preloadMutex = next.catch(() => undefined);
+    return next;
   }
 
   // --- REFERENCES ---

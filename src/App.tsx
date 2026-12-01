@@ -8,7 +8,9 @@ import {
   ContainerLine,
   GroupedImportRow,
 } from './types';
+import { AlertTriangle, X } from 'lucide-react';
 import { dbService, computeContainerStats } from './services/db';
+import { INITIAL_CONTAINERS } from './data/initialContainers';
 import { createReferenceItems } from './services/excel';
 import { Header } from './components/Header';
 import { Dashboard } from './components/Dashboard';
@@ -38,6 +40,7 @@ export default function App() {
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [preloadWarnings, setPreloadWarnings] = useState<string[]>([]);
 
   // Quick report from dashboard
   const [dashboardReportTarget, setDashboardReportTarget] = useState<{
@@ -94,7 +97,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    refreshContainers();
+    let isMounted = true;
+    const init = async () => {
+      try {
+        const result = await dbService.preloadInitialContainers(INITIAL_CONTAINERS);
+        if (isMounted && result.warnings.length > 0) {
+          setPreloadWarnings(result.warnings);
+        }
+      } catch (err) {
+        console.error('Error precargando contenedores iniciales:', err);
+      } finally {
+        if (isMounted) {
+          await refreshContainers();
+        }
+      }
+    };
+    init();
+    return () => {
+      isMounted = false;
+    };
   }, [refreshContainers]);
 
   // Show 24h backup reminder if there are active EN_PROCESO containers and >24h since last backup
@@ -227,6 +248,29 @@ export default function App() {
 
       {/* Main View Area */}
       <main className="flex-1 pb-16">
+        {preloadWarnings.length > 0 && (
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-4">
+            <div className="bg-amber-50 border border-amber-300 text-amber-900 rounded-xl p-4 shadow-sm flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-sm space-y-1">
+                  <p className="font-semibold">Aviso de validación en carga inicial</p>
+                  {preloadWarnings.map((warning, idx) => (
+                    <p key={idx}>{warning}</p>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreloadWarnings([])}
+                className="p-1 text-amber-700 hover:text-amber-900 rounded-lg hover:bg-amber-100"
+                aria-label="Cerrar aviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
         {activeContainerId ? (
           <DownloadScreen
             containerId={activeContainerId}
