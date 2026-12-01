@@ -7,10 +7,6 @@ import {
   ReferenceStatus,
   ContainerStatus,
   ContainerStats,
-  PlannedContainerSpec,
-  ContainerConflictDetail,
-  ContainerPrepareResult,
-  PlannedPreparationSummary,
 } from '../types';
 
 const DB_NAME = 'ControlDescargaContenedoresDB';
@@ -18,7 +14,6 @@ const DB_VERSION = 1;
 
 class IndexedDBStorage {
   private dbPromise: Promise<IDBDatabase> | null = null;
-  private prepareMutex: Promise<any> = Promise.resolve();
 
   private getDB(): Promise<IDBDatabase> {
     if (this.dbPromise) return this.dbPromise;
@@ -120,255 +115,57 @@ class IndexedDBStorage {
     });
   }
 
-  // Exact normalized lookup for Contenedor 3 aliases (no prefix/substring confusion)
-  async findContainer3(): Promise<Container | null> {
-    const db = await this.getDB();
-    const aliases = [
-      'CONTENEDOR 3',
-      'CONTENEDOR-3',
-      'UDC260925-1',
-      'UDC2609251',
-      'FFAU6562414',
-    ];
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction('containers', 'readonly');
-      const store = tx.objectStore('containers');
-      const req = store.getAll();
+  async findContainerImportConflict(params: {
+    code?: string;
+    physicalContainer?: string;
+    sourceSha256?: string;
+    excludeContainerId?: string;
+  }): Promise<{
+    field: 'sourceSha256' | 'code' | 'physicalContainer';
+    existingContainer: Container;
+    message: string;
+  } | null> {
+    const allContainers = await this.getAllContainers();
+    const normCode = params.code ? normalizeContainerCode(params.code) : '';
+    const normPhysical = params.physicalContainer
+      ? normalizePhysicalContainer(params.physicalContainer)
+      : '';
+    const sha = params.sourceSha256 ? params.sourceSha256.trim().toLowerCase() : '';
 
-      req.onsuccess = () => {
-        const list = (req.result as Container[]) || [];
-        const match = list.find((c) =>
-          matchesContainerAliases(c, aliases, 'container3_UDC260925-1')
-        );
-        resolve(match || null);
-      };
-      req.onerror = () => reject(req.error);
-    });
-  }
+    for (const c of allContainers) {
+      if (params.excludeContainerId && c.id === params.excludeContainerId) continue;
+      const archivedTag = c.archived ? ' (archivado)' : '';
 
-  // Idempotent atomic creation of Contenedor 3 in a single readwrite transaction
-  async createContainer3Atomic(
-    container: Container,
-    referenceItems: ReferenceItem[]
-  ): Promise<{ container: Container; isExisting: boolean }> {
-    const db = await this.getDB();
-    const aliases = container.lookupAliases || [
-      'CONTENEDOR 3',
-      'CONTENEDOR-3',
-      'UDC260925-1',
-      'UDC2609251',
-      'FFAU6562414',
-    ];
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(['containers', 'references'], 'readwrite');
-      const cStore = tx.objectStore('containers');
-      const rStore = tx.objectStore('references');
-
-      const getAllReq = cStore.getAll();
-      getAllReq.onsuccess = () => {
-        const list = (getAllReq.result as Container[]) || [];
-        const existing = list.find((c) =>
-          matchesContainerAliases(c, aliases, container.id)
-        );
-
-        if (existing) {
-          resolve({ container: existing, isExisting: true });
-          return;
-        }
-
-        cStore.put(container);
-        referenceItems.forEach((r) => rStore.put(r));
-
-        tx.oncomplete = () => {
-          resolve({ container, isExisting: false });
+      if (sha && c.sourceSha256 && c.sourceSha256.trim().toLowerCase() === sha) {
+        return {
+          field: 'sourceSha256',
+          existingContainer: c,
+          message: `Este archivo Excel ya fue importado anteriormente en el contenedor "${c.code}"${archivedTag} (mismo SHA-256).`,
         };
-      };
+      }
 
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  /**
-   * Idempotently and atomically prepares planned unloading containers (e.g. Containers 3, 4, 5).
-   * - Never deletes, clears, resets, merges, or overwrites existing containers or counts.
-   * - Reuses existing unique matching records and checks manifest parity, reporting conflicts per container/reference.
-   * - Creates only missing containers with SIN_INICIAR, startedAt/completedAt null, registeredPackages=0, PENDIENTE, 0 movements.
-   * - Serialized via mutex + single readwrite IndexedDB transaction to guarantee safety against double-clicks or reloads.
-   */
-  async preparePlannedContainers(
-    specs: PlannedContainerSpec[]
-  ): Promise<PlannedPreparationSummary> {
-    const run = async (): Promise<PlannedPreparationSummary> => {
-      const db = await this.getDB();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(['containers', 'references', 'movements'], 'readwrite');
-        const cStore = tx.objectStore('containers');
-        const rStore = tx.objectStore('references');
-        const mStore = tx.objectStore('movements');
-
-        let allContainers: Container[] | null = null;
-        let allRefs: ReferenceItem[] | null = null;
-        let allMovements: Movement[] | null = null;
-        let summaryResult: PlannedPreparationSummary | null = null;
-
-        const cReq = cStore.getAll();
-        const rReq = rStore.getAll();
-        const mReq = mStore.getAll();
-
-        const tryProcess = () => {
-          if (allContainers === null || allRefs === null || allMovements === null) {
-            return;
-          }
-
-          const now = new Date().toISOString();
-          const results: ContainerPrepareResult[] = [];
-          let totalCreated = 0;
-          let totalExistingMatch = 0;
-          let totalWithConflicts = 0;
-
-          for (const spec of specs) {
-            const matchingContainers = allContainers.filter((c) =>
-              matchesContainerAliases(c, spec.lookupAliases, spec.id)
-            );
-
-            if (matchingContainers.length > 1) {
-              // Conflict: Multiple equivalent containers already exist. Do NOT merge or delete!
-              totalWithConflicts++;
-              results.push({
-                specId: spec.id,
-                code: spec.code,
-                documentCode: spec.documentCode,
-                physicalContainerCode: spec.physicalContainerCode,
-                outcome: 'CONFLICT',
-                expectedReferences: spec.totals.references,
-                expectedPackages: spec.totals.expectedPackages,
-                expectedUnits: spec.totals.expectedUnits,
-                preservedManualReferencesCount: 0,
-                conflicts: [
-                  {
-                    type: 'DUPLICATE_CONTAINERS',
-                    message: `Existen ${matchingContainers.length} registros equivalentes para ${spec.code} (${spec.documentCode}). No se fusionan ni eliminan automáticamente.`,
-                    existingContainerIds: matchingContainers.map(
-                      (mc) => `${mc.code} [${mc.id}] (${mc.status})`
-                    ),
-                  },
-                ],
-              });
-              continue;
-            }
-
-            if (matchingContainers.length === 1) {
-              // Unique existing container: reuse its current ID, NEVER reset counts or alter history!
-              const existing = matchingContainers[0];
-              const existingRefs = allRefs.filter((r) => r.containerId === existing.id);
-              const existingMovs = allMovements.filter((m) => m.containerId === existing.id);
-
-              const evaluation = evaluateExistingContainerAgainstManifest(
-                existingRefs,
-                existingMovs,
-                spec
-              );
-
-              if (evaluation.conflicts.length > 0) {
-                totalWithConflicts++;
-                results.push({
-                  specId: spec.id,
-                  code: spec.code,
-                  documentCode: spec.documentCode,
-                  physicalContainerCode: spec.physicalContainerCode,
-                  outcome: 'CONFLICT',
-                  existingContainerId: existing.id,
-                  container: existing,
-                  expectedReferences: spec.totals.references,
-                  expectedPackages: spec.totals.expectedPackages,
-                  expectedUnits: spec.totals.expectedUnits,
-                  preservedManualReferencesCount: evaluation.preservedManualReferencesCount,
-                  conflicts: evaluation.conflicts,
-                });
-              } else {
-                totalExistingMatch++;
-                results.push({
-                  specId: spec.id,
-                  code: spec.code,
-                  documentCode: spec.documentCode,
-                  physicalContainerCode: spec.physicalContainerCode,
-                  outcome: 'EXISTING_MATCH',
-                  existingContainerId: existing.id,
-                  container: existing,
-                  expectedReferences: spec.totals.references,
-                  expectedPackages: spec.totals.expectedPackages,
-                  expectedUnits: spec.totals.expectedUnits,
-                  preservedManualReferencesCount: evaluation.preservedManualReferencesCount,
-                  conflicts: [],
-                });
-              }
-              continue;
-            }
-
-            // 0 matching containers -> Create new container atomically with initial SIN_INICIAR and 0 counts
-            const { container: newContainer, references: newRefs } =
-              buildPlannedContainerRecords(spec, now);
-
-            cStore.put(newContainer);
-            newRefs.forEach((r) => rStore.put(r));
-
-            // Keep snapshot updated in memory in case subsequent specs inspect allContainers
-            allContainers.push(newContainer);
-            totalCreated++;
-
-            results.push({
-              specId: spec.id,
-              code: spec.code,
-              documentCode: spec.documentCode,
-              physicalContainerCode: spec.physicalContainerCode,
-              outcome: 'CREATED',
-              existingContainerId: newContainer.id,
-              container: newContainer,
-              expectedReferences: spec.totals.references,
-              expectedPackages: spec.totals.expectedPackages,
-              expectedUnits: spec.totals.expectedUnits,
-              preservedManualReferencesCount: 0,
-              conflicts: [],
-            });
-          }
-
-          summaryResult = {
-            preparedAt: now,
-            results,
-            hasConflicts: totalWithConflicts > 0,
-            totalCreated,
-            totalExistingMatch,
-            totalWithConflicts,
-          };
+      if (normCode && normalizeContainerCode(c.code) === normCode) {
+        return {
+          field: 'code',
+          existingContainer: c,
+          message: `Ya existe un contenedor con el código "${c.code}"${archivedTag}.`,
         };
+      }
 
-        cReq.onsuccess = () => {
-          allContainers = (cReq.result as Container[]) || [];
-          tryProcess();
+      if (
+        normPhysical &&
+        c.physicalContainer &&
+        normalizePhysicalContainer(c.physicalContainer) === normPhysical
+      ) {
+        return {
+          field: 'physicalContainer',
+          existingContainer: c,
+          message: `El contenedor físico "${c.physicalContainer}" ya está registrado en "${c.code}"${archivedTag}.`,
         };
-        rReq.onsuccess = () => {
-          allRefs = (rReq.result as ReferenceItem[]) || [];
-          tryProcess();
-        };
-        mReq.onsuccess = () => {
-          allMovements = (mReq.result as Movement[]) || [];
-          tryProcess();
-        };
+      }
+    }
 
-        tx.oncomplete = () => {
-          if (summaryResult) {
-            resolve(summaryResult);
-          } else {
-            reject(new Error('No se pudo completar la lectura atómica de contenedores.'));
-          }
-        };
-        tx.onerror = () => reject(tx.error);
-      });
-    };
-
-    const next = this.prepareMutex.then(run, run);
-    this.prepareMutex = next.catch(() => {});
-    return next;
+    return null;
   }
 
   async saveContainer(container: Container): Promise<void> {
@@ -387,11 +184,14 @@ class IndexedDBStorage {
     container: Container,
     referenceItems: ReferenceItem[]
   ): Promise<void> {
-    const existing = await this.getContainerByCode(container.code);
-    if (existing && existing.id !== container.id) {
-      throw new Error(
-        `Ya existe un contenedor con el código "${container.code}". Por favor utiliza un código o identificador diferente.`
-      );
+    const conflict = await this.findContainerImportConflict({
+      code: container.code,
+      physicalContainer: container.physicalContainer,
+      sourceSha256: container.sourceSha256,
+      excludeContainerId: container.id,
+    });
+    if (conflict) {
+      throw new Error(conflict.message);
     }
 
     const db = await this.getDB();
@@ -408,53 +208,32 @@ class IndexedDBStorage {
     });
   }
 
-  async deleteContainer(containerId: string): Promise<void> {
-    const db = await this.getDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(
-        ['containers', 'references', 'movements', 'unidentified'],
-        'readwrite'
-      );
+  async archiveContainer(containerId: string): Promise<Container> {
+    const existing = await this.getContainer(containerId);
+    if (!existing) {
+      throw new Error('Contenedor no encontrado.');
+    }
+    const updated: Container = {
+      ...existing,
+      archived: true,
+      archivedAt: new Date().toISOString(),
+    };
+    await this.saveContainer(updated);
+    return updated;
+  }
 
-      // delete container
-      tx.objectStore('containers').delete(containerId);
-
-      // delete references
-      const refIndex = tx.objectStore('references').index('containerId');
-      const refReq = refIndex.openKeyCursor(IDBKeyRange.only(containerId));
-      refReq.onsuccess = () => {
-        const cursor = refReq.result;
-        if (cursor) {
-          tx.objectStore('references').delete(cursor.primaryKey);
-          cursor.continue();
-        }
-      };
-
-      // delete movements
-      const movIndex = tx.objectStore('movements').index('containerId');
-      const movReq = movIndex.openKeyCursor(IDBKeyRange.only(containerId));
-      movReq.onsuccess = () => {
-        const cursor = movReq.result;
-        if (cursor) {
-          tx.objectStore('movements').delete(cursor.primaryKey);
-          cursor.continue();
-        }
-      };
-
-      // delete unidentified
-      const unIndex = tx.objectStore('unidentified').index('containerId');
-      const unReq = unIndex.openKeyCursor(IDBKeyRange.only(containerId));
-      unReq.onsuccess = () => {
-        const cursor = unReq.result;
-        if (cursor) {
-          tx.objectStore('unidentified').delete(cursor.primaryKey);
-          cursor.continue();
-        }
-      };
-
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+  async restoreContainer(containerId: string): Promise<Container> {
+    const existing = await this.getContainer(containerId);
+    if (!existing) {
+      throw new Error('Contenedor no encontrado.');
+    }
+    const updated: Container = {
+      ...existing,
+      archived: false,
+      archivedAt: null,
+    };
+    await this.saveContainer(updated);
+    return updated;
   }
 
   // --- REFERENCES ---
@@ -912,7 +691,9 @@ class IndexedDBStorage {
       const unStore = tx.objectStore('unidentified');
       const movStore = tx.objectStore('movements');
 
-      let compensatingMovement: Movement;
+      let compensatingMovement: Movement | undefined;
+      let targetFound = false;
+      let missingReason = '';
 
       if (targetMovement.isUnidentified) {
         // Compensate unidentified item
@@ -924,8 +705,8 @@ class IndexedDBStorage {
           if (cursor) {
             const item = cursor.value as UnidentifiedItem;
             if (item.reference === targetMovement.reference) {
+              targetFound = true;
               const currentCount = item.registeredPackages;
-              // Balance verification: subtract the delta of the target movement
               const delta = targetMovement.quantity;
               const targetCount = Math.max(0, currentCount - delta);
               const compQty = targetCount - currentCount;
@@ -937,7 +718,6 @@ class IndexedDBStorage {
                 cursor.update(item);
               }
 
-              // Register compensating movement linking to the undone movement ID
               compensatingMovement = {
                 id: 'mov_undo_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
                 containerId,
@@ -957,6 +737,8 @@ class IndexedDBStorage {
             } else {
               cursor.continue();
             }
+          } else if (!targetFound) {
+            missingReason = `No se puede deshacer: el registro de mercancía no identificada "${targetMovement.reference}" ya no existe.`;
           }
         };
       } else {
@@ -965,10 +747,10 @@ class IndexedDBStorage {
         const req = refIndex.get([containerId, targetMovement.reference]);
 
         req.onsuccess = () => {
-          const item = req.result as ReferenceItem;
+          const item = req.result as ReferenceItem | undefined;
           if (item) {
+            targetFound = true;
             const currentCount = item.registeredPackages;
-            // Balance verification: subtract delta of target movement
             const delta = targetMovement.quantity;
             const targetCount = Math.max(0, currentCount - delta);
             const compQty = targetCount - currentCount;
@@ -978,7 +760,6 @@ class IndexedDBStorage {
             item.lastUpdated = new Date().toISOString();
             refStore.put(item);
 
-            // Register compensating movement linking to the undone movement ID
             compensatingMovement = {
               id: 'mov_undo_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
               containerId,
@@ -995,17 +776,28 @@ class IndexedDBStorage {
               }${targetMovement.quantity} bulto(s). Conteo de ${currentCount} restablecido a ${targetCount}.`,
             };
             movStore.put(compensatingMovement);
+          } else {
+            missingReason = `No se puede deshacer: la referencia "${targetMovement.reference}" ya no existe en este contenedor.`;
           }
         };
       }
 
       tx.oncomplete = () => {
+        if (!targetFound || !compensatingMovement) {
+          resolve({
+            success: false,
+            message:
+              missingReason ||
+              `No se encontró el registro asociado para deshacer la referencia "${targetMovement.reference}".`,
+          });
+          return;
+        }
         resolve({
           success: true,
           compensatingMovement,
           message: `Deshecho registrado en historial: ${targetMovement.reference} pasa de ${
-            targetMovement.newCount
-          } a ${Math.max(0, targetMovement.previousCount)} bultos.`,
+            compensatingMovement.previousCount
+          } a ${compensatingMovement.newCount} bultos.`,
         });
       };
       tx.onerror = () => reject(tx.error);
@@ -1013,6 +805,27 @@ class IndexedDBStorage {
   }
 
   // --- REINFORCED BACKUP & RESTORE WITH VALIDATION & STRATEGIES ---
+
+  async exportSingleContainerBackup(containerId: string): Promise<BackupData> {
+    const container = await this.getContainer(containerId);
+    if (!container) {
+      throw new Error('Contenedor no encontrado para generar el respaldo.');
+    }
+    const [references, movements, unidentified] = await Promise.all([
+      this.getReferencesByContainer(containerId),
+      this.getMovementsByContainer(containerId),
+      this.getUnidentifiedByContainer(containerId),
+    ]);
+
+    return {
+      version: '1.1',
+      exportedAt: new Date().toISOString(),
+      containers: [container],
+      references,
+      movements,
+      unidentified,
+    };
+  }
 
   async exportBackup(): Promise<BackupData> {
     const db = await this.getDB();
@@ -1244,6 +1057,11 @@ export function normalizeContainerCode(code: string): string {
   return String(code).trim().toUpperCase().replace(/\s+/g, '-');
 }
 
+export function normalizePhysicalContainer(code: string): string {
+  if (!code) return '';
+  return String(code).trim().toUpperCase().replace(/[\s\-_]/g, '');
+}
+
 export function calculateReferenceStatus(
   expected: number,
   registered: number
@@ -1438,216 +1256,3 @@ export function resolveReferenceMatch(
   return { matchedItem: null, matchType: 'NONE' };
 }
 
-// --- LOGISTIC IDENTITY & PLANNED MANIFEST HELPERS ---
-
-export function normalizeContainerIdentityToken(value: string): string {
-  if (!value) return '';
-  return String(value)
-    .trim()
-    .toUpperCase()
-    .replace(/[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g, '-')
-    .replace(/\s+/g, ' ');
-}
-
-export function compactContainerIdentityToken(value: string): string {
-  return normalizeContainerIdentityToken(value).replace(/[\s\-_]/g, '');
-}
-
-/**
- * Exact full-value normalized comparison against lookupAliases.
- * Never groups by prefix (so UDC260925-1 and UDC260925-2 never collide).
- */
-export function matchesContainerAliases(
-  container: Container,
-  lookupAliases: string[],
-  specId?: string
-): boolean {
-  if (specId && container.id === specId) {
-    return true;
-  }
-
-  const normalizedAliases = new Set<string>();
-  const compactAliases = new Set<string>();
-
-  for (const alias of lookupAliases) {
-    const norm = normalizeContainerIdentityToken(alias);
-    const compact = compactContainerIdentityToken(alias);
-    if (norm) normalizedAliases.add(norm);
-    if (compact) compactAliases.add(compact);
-  }
-
-  const candidateFields = [
-    container.code,
-    container.documentNumber || '',
-    container.physicalContainer || '',
-  ];
-
-  for (const field of candidateFields) {
-    const normField = normalizeContainerIdentityToken(field);
-    const compactField = compactContainerIdentityToken(field);
-    if (!normField) continue;
-    if (normalizedAliases.has(normField) || compactAliases.has(compactField)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-export function buildPlannedContainerRecords(
-  spec: PlannedContainerSpec,
-  nowIso: string = new Date().toISOString()
-): { container: Container; references: ReferenceItem[] } {
-  const uniqueAliases = Array.from(new Set(spec.lookupAliases));
-
-  const container: Container = {
-    id: spec.id,
-    code: spec.code,
-    documentNumber: spec.documentCode,
-    physicalContainer: spec.physicalContainerCode,
-    createdAt: nowIso,
-    startedAt: null,
-    completedAt: null,
-    status: 'SIN_INICIAR',
-    fileName: spec.sourceFile,
-    sourceSha256: spec.sourceSha256,
-    lookupAliases: uniqueAliases,
-    notes: `Documento: ${spec.documentCode} | Contenedor físico: ${spec.physicalContainerCode} | Previsión: ${spec.totals.references} ref, ${spec.totals.expectedPackages} bultos, ${spec.totals.expectedUnits.toLocaleString('es-ES')} piezas previstas. Estado: SIN_INICIAR / PREVISTO.`,
-  };
-
-  const references: ReferenceItem[] = spec.manifest.map((row) => {
-    const canonRef = normalizeReference(row.reference);
-    const srcRef = normalizeReference(row.sourceReference || row.reference);
-    return {
-      id: `ref_${spec.id}_${canonRef}`,
-      containerId: spec.id,
-      reference: canonRef,
-      canonicalReference: canonRef,
-      originalDocumentReference: srcRef,
-      sourceReference: srcRef,
-      expectedPackages: row.expectedPackages,
-      registeredPackages: 0,
-      status: 'PENDIENTE',
-      lastUpdated: nowIso,
-      expectedPieces: row.expectedUnits,
-      expectedUnits: row.expectedUnits,
-      description: row.description,
-      warningNote: row.warningNote,
-    };
-  });
-
-  return { container, references };
-}
-
-export function evaluateExistingContainerAgainstManifest(
-  existingRefs: ReferenceItem[],
-  existingMovements: Movement[],
-  spec: PlannedContainerSpec
-): {
-  conflicts: ContainerConflictDetail[];
-  preservedManualReferencesCount: number;
-} {
-  const conflicts: ContainerConflictDetail[] = [];
-  const matchedDbRefIds = new Set<string>();
-
-  const manualRefCodes = new Set(
-    existingMovements
-      .filter((m) => m.operationType === 'MANUAL_ADD_REF')
-      .map((m) => normalizeReference(m.reference))
-  );
-
-  for (const row of spec.manifest) {
-    const normRef = normalizeReference(row.reference);
-    const normSrc = normalizeReference(row.sourceReference || row.reference);
-
-    const matchingDbRows = existingRefs.filter((r) => {
-      const rMain = normalizeReference(r.reference);
-      const rCanon = normalizeReference(r.canonicalReference || '');
-      const rOrig = normalizeReference(r.originalDocumentReference || '');
-      const rSrc = normalizeReference(r.sourceReference || '');
-      return (
-        rMain === normRef ||
-        rMain === normSrc ||
-        (rCanon !== '' && (rCanon === normRef || rCanon === normSrc)) ||
-        (rOrig !== '' && (rOrig === normRef || rOrig === normSrc)) ||
-        (rSrc !== '' && (rSrc === normRef || rSrc === normSrc))
-      );
-    });
-
-    if (matchingDbRows.length > 1) {
-      conflicts.push({
-        type: 'DUPLICATE_REFERENCE',
-        reference: row.reference,
-        sourceReference: row.sourceReference,
-        message: `La referencia ${row.reference} aparece duplicada (${matchingDbRows.length} filas) en el contenedor guardado.`,
-        storedValue: matchingDbRows.length,
-        manifestValue: 1,
-      });
-      matchingDbRows.forEach((m) => matchedDbRefIds.add(m.id));
-      continue;
-    }
-
-    if (matchingDbRows.length === 0) {
-      conflicts.push({
-        type: 'MISSING_REFERENCE',
-        reference: row.reference,
-        sourceReference: row.sourceReference,
-        message: `La referencia ${row.reference}${
-          row.sourceReference !== row.reference ? ` (doc: ${row.sourceReference})` : ''
-        } figura en el manifiesto (${row.expectedPackages} bultos / ${row.expectedUnits} pzas), pero no existe en el registro guardado.`,
-        storedValue: 'No existe',
-        manifestValue: `${row.expectedPackages} bultos / ${row.expectedUnits} pzas`,
-      });
-      continue;
-    }
-
-    const dbRef = matchingDbRows[0];
-    matchedDbRefIds.add(dbRef.id);
-
-    if (dbRef.expectedPackages !== row.expectedPackages) {
-      conflicts.push({
-        type: 'EXPECTED_PACKAGES_MISMATCH',
-        reference: row.reference,
-        sourceReference: row.sourceReference,
-        message: `Diferencia de bultos esperados en ${row.reference}: guardado ${dbRef.expectedPackages}, manifiesto ${row.expectedPackages}.`,
-        storedValue: dbRef.expectedPackages,
-        manifestValue: row.expectedPackages,
-        registeredPackages: dbRef.registeredPackages,
-      });
-    }
-
-    const storedUnits = dbRef.expectedUnits ?? dbRef.expectedPieces;
-    if (storedUnits !== undefined && storedUnits !== row.expectedUnits) {
-      conflicts.push({
-        type: 'EXPECTED_UNITS_MISMATCH',
-        reference: row.reference,
-        sourceReference: row.sourceReference,
-        message: `Diferencia de piezas previstas en ${row.reference}: guardado ${storedUnits}, manifiesto ${row.expectedUnits}.`,
-        storedValue: storedUnits,
-        manifestValue: row.expectedUnits,
-        registeredPackages: dbRef.registeredPackages,
-      });
-    }
-  }
-
-  let preservedManualReferencesCount = 0;
-  for (const dbRef of existingRefs) {
-    if (matchedDbRefIds.has(dbRef.id)) continue;
-    const normDbRef = normalizeReference(dbRef.reference);
-    if (manualRefCodes.has(normDbRef)) {
-      preservedManualReferencesCount++;
-    } else {
-      conflicts.push({
-        type: 'UNEXPECTED_REFERENCE',
-        reference: dbRef.reference,
-        sourceReference: dbRef.sourceReference || dbRef.originalDocumentReference,
-        message: `La referencia guardada ${dbRef.reference} (${dbRef.expectedPackages} bultos esp., ${dbRef.registeredPackages} reg.) no forma parte del manifiesto previsto oficial.`,
-        storedValue: `${dbRef.expectedPackages} bultos`,
-        manifestValue: 'No prevista',
-        registeredPackages: dbRef.registeredPackages,
-      });
-    }
-  }
-
-  return { conflicts, preservedManualReferencesCount };
-}

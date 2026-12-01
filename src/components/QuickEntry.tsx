@@ -303,9 +303,14 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
                       ) : (
                         <span className="text-emerald-600 ml-2 font-semibold">✓</span>
                       )}
+                      {(item.unitsPerPackage ?? item.piecesPerPackage) !== undefined && (
+                        <div className="text-[10px] text-blue-700 font-semibold">
+                          {item.unitsPerPackage ?? item.piecesPerPackage} uds/caja
+                        </div>
+                      )}
                       {(item.expectedUnits ?? item.expectedPieces) !== undefined && (
                         <div className="text-[10px] text-slate-400">
-                          Prev: {(item.expectedUnits ?? item.expectedPieces)!.toLocaleString('es-ES')} pzas
+                          Prev: {(item.expectedUnits ?? item.expectedPieces)!.toLocaleString('es-ES')} uds
                         </div>
                       )}
                     </div>
@@ -347,16 +352,6 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
           )}
         </div>
 
-        {/* Notice for R-26415 pending clarification */}
-        {inputVal.toUpperCase().includes('26415') && (
-          <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-900 flex items-start gap-2 animate-in fade-in duration-150">
-            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-bold">Aviso sobre R-26415:</span> Esta referencia continúa pendiente de aclaración con el proveedor. No se debe suponer su recepción.
-            </div>
-          </div>
-        )}
-
         {/* Selected Reference Status Card (Live Feedback when reference is typed/matched) */}
         {activeItem && (
           <div className="bg-slate-50 rounded-xl border border-slate-200 p-3 sm:p-4 animate-in fade-in duration-150 space-y-3">
@@ -376,13 +371,18 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
                     )}
                 </div>
                 {activeItem.description && (
-                  <p className="text-xs text-slate-600">{activeItem.description}</p>
+                  <p className="text-xs text-slate-700 font-medium">{activeItem.description}</p>
                 )}
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {(activeItem.unitsPerPackage ?? activeItem.piecesPerPackage) !== undefined && (
+                  <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-blue-100 text-blue-900">
+                    {activeItem.unitsPerPackage ?? activeItem.piecesPerPackage} uds/caja
+                  </span>
+                )}
                 {(activeItem.expectedUnits ?? activeItem.expectedPieces) !== undefined && (
                   <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-200/70 text-slate-700">
-                    {(activeItem.expectedUnits ?? activeItem.expectedPieces)!.toLocaleString('es-ES')} pzas prev. (inf.)
+                    {(activeItem.expectedUnits ?? activeItem.expectedPieces)!.toLocaleString('es-ES')} uds prev.
                   </span>
                 )}
                 {getStatusBadge(activeItem.status)}
@@ -464,12 +464,14 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
               <button
                 type="button"
                 onClick={() => setQuantity((prev) => Math.max(1, prev - 1))}
-                className="w-10 h-11 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-l-xl font-bold text-slate-700 flex items-center justify-center text-lg active:scale-95"
+                className="w-12 h-12 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-l-xl font-bold text-slate-800 flex items-center justify-center text-xl active:scale-95"
               >
                 -
               </button>
               <input
                 type="number"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 min="1"
                 step="1"
                 value={quantity}
@@ -477,12 +479,12 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
                   const val = parseInt(e.target.value, 10);
                   setQuantity(isNaN(val) || val < 1 ? 1 : val);
                 }}
-                className="w-16 h-11 border-y border-slate-300 text-center font-mono font-bold text-lg text-slate-900 focus:outline-none"
+                className="w-16 h-12 border-y border-slate-300 text-center font-mono font-bold text-lg text-slate-900 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setQuantity((prev) => prev + 1)}
-                className="w-10 h-11 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-r-xl font-bold text-slate-700 flex items-center justify-center text-lg active:scale-95"
+                className="w-12 h-12 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-r-xl font-bold text-slate-800 flex items-center justify-center text-xl active:scale-95"
               >
                 +
               </button>
@@ -495,7 +497,7 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
                   key={q}
                   type="button"
                   onClick={() => setQuantity(q)}
-                  className={`px-2 py-1.5 rounded-lg border text-xs font-mono font-bold transition-colors ${
+                  className={`min-w-[40px] min-h-[44px] px-2.5 py-2 rounded-lg border text-xs font-mono font-bold transition-colors ${
                     quantity === q
                       ? 'bg-blue-600 border-blue-600 text-white'
                       : 'bg-slate-50 border-slate-300 text-slate-700 hover:bg-slate-100'
@@ -511,7 +513,7 @@ export const QuickEntry: React.FC<QuickEntryProps> = ({
           <button
             type="submit"
             disabled={!inputVal.trim() || isSubmitting || disabled}
-            className="flex-1 py-3.5 sm:py-4 px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-base sm:text-lg shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed select-none"
+            className="flex-1 min-h-[52px] py-3.5 sm:py-4 px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-base sm:text-lg shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed select-none"
           >
             <Plus className="w-6 h-6 stroke-[3]" />
             <span>

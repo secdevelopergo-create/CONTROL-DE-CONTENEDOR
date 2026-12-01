@@ -34,6 +34,7 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
   const [showCorrectionForm, setShowCorrectionForm] = useState(false);
   const [correctionTarget, setCorrectionTarget] = useState<number>(item?.registeredPackages || 0);
   const [correctionReason, setCorrectionReason] = useState<string>('');
+  const [correctionError, setCorrectionError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!item) return null;
@@ -54,9 +55,10 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
 
   const handleCorrect = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCorrectionError(null);
     if (correctionTarget < 0) return;
     if (!correctionReason.trim()) {
-      alert('Por favor especifica el motivo de la corrección manual.');
+      setCorrectionError('Por favor especifica el motivo de la corrección manual.');
       return;
     }
     setIsSubmitting(true);
@@ -153,18 +155,28 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
             </div>
 
             {item.description && (
-              <p className="text-xs text-slate-700 bg-white px-3 py-2 rounded-lg border border-slate-200">
+              <p className="text-xs text-slate-700 bg-white px-3 py-2 rounded-lg border border-slate-200 font-medium">
                 {item.description}
               </p>
             )}
 
-            {(item.expectedUnits ?? item.expectedPieces) !== undefined && (
-              <p className="text-[11px] font-mono text-slate-600">
-                Piezas previstas (informativo, no es contador de bultos):{' '}
-                <strong>
-                  {(item.expectedUnits ?? item.expectedPieces)!.toLocaleString('es-ES')} piezas
-                </strong>
-              </p>
+            {((item.unitsPerPackage ?? item.piecesPerPackage) !== undefined ||
+              (item.expectedUnits ?? item.expectedPieces) !== undefined) && (
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-600">
+                {(item.unitsPerPackage ?? item.piecesPerPackage) !== undefined && (
+                  <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-900 font-bold">
+                    {item.unitsPerPackage ?? item.piecesPerPackage} uds/caja
+                  </span>
+                )}
+                {(item.expectedUnits ?? item.expectedPieces) !== undefined && (
+                  <span>
+                    Unidades previstas (informativo):{' '}
+                    <strong>
+                      {(item.expectedUnits ?? item.expectedPieces)!.toLocaleString('es-ES')} uds
+                    </strong>
+                  </span>
+                )}
+              </div>
             )}
 
             <div className="grid grid-cols-3 gap-2 text-center pt-1">
@@ -220,7 +232,7 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => onAddPackages(item.id, 1)}
-                className="py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xs"
+                className="min-h-[48px] py-3 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm flex items-center justify-center gap-2 active:scale-95 transition-all shadow-xs"
               >
                 <Plus className="w-4 h-4 stroke-[3]" />
                 <span>+1 Bulto</span>
@@ -230,7 +242,7 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
                 type="button"
                 disabled={item.registeredPackages <= 0 || isSubmitting}
                 onClick={() => onSubtractPackage(item.id)}
-                className="py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm border border-slate-300 flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-40"
+                className="min-h-[48px] py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm border border-slate-300 flex items-center justify-center gap-2 active:scale-95 transition-all disabled:opacity-40"
               >
                 <Minus className="w-4 h-4 stroke-[3]" />
                 <span>-1 Bulto</span>
@@ -244,18 +256,20 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
               </span>
               <input
                 type="number"
+                inputMode="numeric"
+                pattern="[0-9]*"
                 min="1"
                 value={customAddQty}
                 onChange={(e) => setCustomAddQty(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                className="w-16 px-2 py-1.5 rounded-lg border border-slate-300 font-mono font-bold text-center text-sm"
+                className="w-16 h-12 px-2 py-1.5 rounded-lg border border-slate-300 font-mono font-bold text-center text-base"
               />
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={handleCustomAdd}
-                className="flex-1 py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-1"
+                className="flex-1 min-h-[48px] py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition-colors flex items-center justify-center gap-1"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-4 h-4" />
                 <span>Registrar +{customAddQty}</span>
               </button>
             </div>
@@ -266,9 +280,10 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
                 type="button"
                 onClick={() => {
                   setCorrectionTarget(item.registeredPackages);
+                  setCorrectionError(null);
                   setShowCorrectionForm(true);
                 }}
-                className="w-full py-2.5 rounded-xl border border-dashed border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
+                className="w-full min-h-[44px] py-2.5 rounded-xl border border-dashed border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Edit3 className="w-3.5 h-3.5 text-blue-600" />
                 <span>Corregir Conteo Manualmente (Ajuste de Conteo)</span>
@@ -281,12 +296,21 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setShowCorrectionForm(false)}
+                    onClick={() => {
+                      setShowCorrectionForm(false);
+                      setCorrectionError(null);
+                    }}
                     className="text-amber-700 hover:text-amber-900 text-xs font-bold"
                   >
                     Cancelar
                   </button>
                 </div>
+
+                {correctionError && (
+                  <p className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                    {correctionError}
+                  </p>
+                )}
 
                 <div className="space-y-1">
                   <label className="text-[11px] font-bold text-slate-700">
@@ -294,10 +318,12 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
                   </label>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     min="0"
                     value={correctionTarget}
                     onChange={(e) => setCorrectionTarget(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 font-mono font-bold text-base"
+                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 font-mono font-bold text-base bg-white"
                   />
                 </div>
 
@@ -309,15 +335,18 @@ export const ReferenceDetailModal: React.FC<ReferenceDetailModalProps> = ({
                     type="text"
                     placeholder="Ej. Error de anuncio, doble conteo..."
                     value={correctionReason}
-                    onChange={(e) => setCorrectionReason(e.target.value)}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                    onChange={(e) => {
+                      setCorrectionReason(e.target.value);
+                      setCorrectionError(null);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-lg border border-slate-300 text-xs bg-white"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={isSubmitting}
-                  className="w-full py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs"
+                  className="w-full min-h-[48px] py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-xs"
                 >
                   Confirmar Corrección
                 </button>

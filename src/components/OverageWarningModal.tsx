@@ -89,7 +89,7 @@ export const OverageWarningModal: React.FC<OverageWarningModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-colors"
+              className="min-h-[48px] py-2.5 px-4 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-colors"
             >
               Cancelar
             </button>
@@ -99,7 +99,7 @@ export const OverageWarningModal: React.FC<OverageWarningModalProps> = ({
                 onConfirm();
                 onClose();
               }}
-              className="py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md transition-colors flex items-center justify-center gap-1.5"
+              className="min-h-[48px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-md transition-colors flex items-center justify-center gap-1.5"
             >
               <Check className="w-4 h-4" />
               <span>Confirmar Sobrante</span>

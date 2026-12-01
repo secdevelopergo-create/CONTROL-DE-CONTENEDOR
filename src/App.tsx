@@ -1,18 +1,15 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Container,
   ContainerStats,
   ReferenceItem,
   Movement,
   UnidentifiedItem,
-  PlannedPreparationSummary,
+  ContainerLine,
+  GroupedImportRow,
 } from './types';
-import {
-  dbService,
-  computeContainerStats,
-} from './services/db';
+import { dbService, computeContainerStats } from './services/db';
 import { createReferenceItems } from './services/excel';
-import { PLANNED_CONTAINERS } from './services/plannedManifests';
 import { Header } from './components/Header';
 import { Dashboard } from './components/Dashboard';
 import { DownloadScreen } from './components/DownloadScreen';
@@ -20,22 +17,27 @@ import { ImportModal } from './components/ImportModal';
 import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { HelpModal } from './components/HelpModal';
 import { ReportExportModal } from './components/ReportExportModal';
-import { TestSuiteModal } from './components/TestSuiteModal';
+
+const LAST_BACKUP_STORAGE_KEY = 'last_backup_at';
+const BACKUP_REMINDER_MS = 24 * 60 * 60 * 1000;
 
 export default function App() {
   const [containers, setContainers] = useState<Container[]>([]);
   const [containerStatsMap, setContainerStatsMap] = useState<Record<string, ContainerStats>>({});
   const [activeContainerId, setActiveContainerId] = useState<string | null>(null);
-  const [preparationSummary, setPreparationSummary] = useState<PlannedPreparationSummary | null>(
-    null
-  );
-  const [isPreparingPlanned, setIsPreparingPlanned] = useState(false);
+  const [storageProtected, setStorageProtected] = useState<boolean | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_BACKUP_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  });
 
   // Modals
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isBackupOpen, setIsBackupOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
-  const [isTestSuiteOpen, setIsTestSuiteOpen] = useState(false);
 
   // Quick report from dashboard
   const [dashboardReportTarget, setDashboardReportTarget] = useState<{
@@ -46,7 +48,34 @@ export default function App() {
     movements: Movement[];
   } | null>(null);
 
-  // Load all containers and their quick statistics
+  // Request persistent storage on startup
+  useEffect(() => {
+    let isMounted = true;
+    const requestPersistence = async () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.storage) {
+          let granted = false;
+          if (typeof navigator.storage.persisted === 'function') {
+            granted = await navigator.storage.persisted();
+          }
+          if (!granted && typeof navigator.storage.persist === 'function') {
+            granted = await navigator.storage.persist();
+          }
+          if (isMounted) setStorageProtected(granted);
+        } else if (isMounted) {
+          setStorageProtected(false);
+        }
+      } catch {
+        if (isMounted) setStorageProtected(false);
+      }
+    };
+    requestPersistence();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Load all containers and their statistics from IndexedDB (without modifying existing records)
   const refreshContainers = useCallback(async () => {
     try {
       const list = await dbService.getAllContainers();
@@ -64,47 +93,55 @@ export default function App() {
     }
   }, []);
 
-  const handlePreparePlannedContainers = useCallback(async () => {
-    setIsPreparingPlanned(true);
-    try {
-      const summary = await dbService.preparePlannedContainers(PLANNED_CONTAINERS);
-      setPreparationSummary(summary);
-      await refreshContainers();
-      return summary;
-    } catch (err) {
-      console.error('Error preparando contenedores previstos 3, 4 y 5:', err);
-      return null;
-    } finally {
-      setIsPreparingPlanned(false);
-    }
-  }, [refreshContainers]);
-
   useEffect(() => {
-    let isMounted = true;
-    const initializeApp = async () => {
-      try {
-        const summary = await dbService.preparePlannedContainers(PLANNED_CONTAINERS);
-        if (isMounted) {
-          setPreparationSummary(summary);
-        }
-      } catch (err) {
-        console.error('Error inicializando contenedores previstos 3, 4 y 5:', err);
-      }
-      if (isMounted) {
-        await refreshContainers();
-      }
-    };
-    initializeApp();
-    return () => {
-      isMounted = false;
-    };
+    refreshContainers();
   }, [refreshContainers]);
 
-  // Handle new container import confirmation with duplicate code protection
+  // Show 24h backup reminder if there are active EN_PROCESO containers and >24h since last backup
+  const showBackupReminder = useMemo(() => {
+    const hasActiveInProgress = containers.some(
+      (c) => !c.archived && c.status === 'EN_PROCESO'
+    );
+    if (!hasActiveInProgress) return false;
+    if (!lastBackupAt) return true;
+    const parsedMs = new Date(lastBackupAt).getTime();
+    if (isNaN(parsedMs)) return true;
+    return Date.now() - parsedMs > BACKUP_REMINDER_MS;
+  }, [containers, lastBackupAt]);
+
+  // Direct full backup download for the 24h reminder button
+  const handleBackupNow = async () => {
+    const data = await dbService.exportBackup();
+    const jsonString = JSON.stringify(data, null, 2);
+    const blob = new Blob([jsonString], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const dateStr = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `Respaldo_Control_Descarga_${dateStr}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    const nowIso = new Date().toISOString();
+    try {
+      localStorage.setItem(LAST_BACKUP_STORAGE_KEY, nowIso);
+    } catch {
+      // ignore storage issues
+    }
+    setLastBackupAt(nowIso);
+  };
+
+  // Handle new container import confirmation with duplicate protection
   const handleConfirmImport = async (data: {
     containerCode: string;
+    line: ContainerLine;
+    documentNumber?: string;
+    physicalContainer?: string;
+    sourceSha256?: string;
     fileName: string;
-    grouped: { reference: string; expectedPackages: number }[];
+    grouped: GroupedImportRow[];
   }) => {
     const containerId = 'cont_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
     const now = new Date().toISOString();
@@ -112,32 +149,46 @@ export default function App() {
     const newContainer: Container = {
       id: containerId,
       code: data.containerCode,
+      line: data.line,
+      documentNumber: data.documentNumber,
+      physicalContainer: data.physicalContainer,
+      sourceSha256: data.sourceSha256,
       createdAt: now,
       startedAt: null,
       completedAt: null,
       status: 'SIN_INICIAR',
       fileName: data.fileName,
+      archived: false,
+      archivedAt: null,
     };
 
     const referenceItems = createReferenceItems(containerId, data.grouped);
 
-    // Atomic insert with duplicate code check
     await dbService.createNewContainer(newContainer, referenceItems);
-
     await refreshContainers();
     setActiveContainerId(containerId);
   };
 
-  // Handle container deletion
-  const handleDeleteContainer = async (containerId: string) => {
+  // Archive container (preserves all references, movements, and history)
+  const handleArchiveContainer = async (containerId: string) => {
     try {
-      await dbService.deleteContainer(containerId);
+      await dbService.archiveContainer(containerId);
       if (activeContainerId === containerId) {
         setActiveContainerId(null);
       }
       await refreshContainers();
     } catch (err: any) {
-      alert('Error eliminando contenedor: ' + err?.message);
+      console.error('Error archivando contenedor:', err);
+    }
+  };
+
+  // Restore archived container
+  const handleRestoreContainer = async (containerId: string) => {
+    try {
+      await dbService.restoreContainer(containerId);
+      await refreshContainers();
+    } catch (err: any) {
+      console.error('Error restaurando contenedor:', err);
     }
   };
 
@@ -157,7 +208,7 @@ export default function App() {
         movements: movs,
       });
     } catch (err: any) {
-      alert('Error preparando informe: ' + err?.message);
+      console.error('Error preparando informe:', err);
     }
   };
 
@@ -168,9 +219,9 @@ export default function App() {
       {/* App Header */}
       <Header
         activeContainerCode={activeContainer?.code}
+        storageProtected={storageProtected}
         onOpenBackup={() => setIsBackupOpen(true)}
         onOpenHelp={() => setIsHelpOpen(true)}
-        onOpenTestSuite={() => setIsTestSuiteOpen(true)}
         onNavigateHome={() => setActiveContainerId(null)}
       />
 
@@ -189,14 +240,13 @@ export default function App() {
           <Dashboard
             containers={containers}
             containerStatsMap={containerStatsMap}
-            preparationSummary={preparationSummary}
-            isPreparingPlanned={isPreparingPlanned}
-            onPreparePlannedContainers={handlePreparePlannedContainers}
+            showBackupReminder={showBackupReminder}
+            onBackupNow={handleBackupNow}
             onSelectContainer={(id) => setActiveContainerId(id)}
             onNewContainer={() => setIsImportOpen(true)}
-            onDeleteContainer={handleDeleteContainer}
+            onArchiveContainer={handleArchiveContainer}
+            onRestoreContainer={handleRestoreContainer}
             onExportReport={handleOpenDashboardReport}
-            onRefresh={refreshContainers}
           />
         )}
       </main>
@@ -208,27 +258,18 @@ export default function App() {
         onConfirmImport={handleConfirmImport}
       />
 
-      {/* Backup and Restore Modal with Validations & Conflict Resolution */}
+      {/* Backup and Restore Modal */}
       <BackupRestoreModal
         isOpen={isBackupOpen}
         onClose={() => setIsBackupOpen(false)}
         onRestored={() => {
           refreshContainers();
         }}
+        onBackupExported={(iso) => setLastBackupAt(iso)}
       />
 
       {/* Help Modal */}
-      <HelpModal
-        isOpen={isHelpOpen}
-        onClose={() => setIsHelpOpen(false)}
-        onOpenTestSuite={() => setIsTestSuiteOpen(true)}
-      />
-
-      {/* Automated Test Suite Modal */}
-      <TestSuiteModal
-        isOpen={isTestSuiteOpen}
-        onClose={() => setIsTestSuiteOpen(false)}
-      />
+      <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
 
       {/* Dashboard Report Modal */}
       {dashboardReportTarget && (

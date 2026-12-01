@@ -27,8 +27,11 @@ import {
 import {
   dbService,
   computeContainerStats,
-  calculateReferenceStatus,
 } from '../services/db';
+import {
+  exportContainerReport,
+  downloadSingleContainerBackupJson,
+} from '../services/excel';
 import { sounds } from '../services/audio';
 import { QuickEntry } from './QuickEntry';
 import { ReferenceList } from './ReferenceList';
@@ -184,7 +187,7 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
       onRefreshAll();
       return true;
     } catch (err: any) {
-      alert('Error registrando bulto: ' + err?.message);
+      triggerToast('warn', 'Error registrando bulto: ' + (err?.message || err));
       return false;
     }
   };
@@ -230,7 +233,7 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
       await loadContainerData();
       onRefreshAll();
     } catch (err: any) {
-      alert('Error restando bulto: ' + err?.message);
+      triggerToast('warn', 'Error restando bulto: ' + (err?.message || err));
     }
   };
 
@@ -255,7 +258,7 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
       await loadContainerData();
       onRefreshAll();
     } catch (err: any) {
-      alert('Error corrigiendo conteo: ' + err?.message);
+      triggerToast('warn', 'Error corrigiendo conteo: ' + (err?.message || err));
     }
   };
 
@@ -290,7 +293,7 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
       await loadContainerData();
       onRefreshAll();
     } catch (err: any) {
-      alert('Error guardando mercancía no identificada: ' + err?.message);
+      triggerToast('warn', 'Error guardando mercancía no identificada: ' + (err?.message || err));
     }
   };
 
@@ -329,7 +332,7 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
       onRefreshAll();
       return true;
     } catch (err: any) {
-      alert(err?.message || 'Error agregando referencia');
+      triggerToast('warn', err?.message || 'Error agregando referencia');
       return false;
     }
   };
@@ -344,14 +347,14 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
         await loadContainerData();
         onRefreshAll();
       } else {
-        alert(result.message);
+        triggerToast('warn', result.message);
       }
     } catch (err: any) {
-      alert('Error deshaciendo movimiento: ' + err?.message);
+      triggerToast('warn', 'Error deshaciendo movimiento: ' + (err?.message || err));
     }
   };
 
-  // Finalize container
+  // Finalize container + automatic single-container JSON backup
   const handleConfirmFinalize = async (
     newStatus: Container['status'],
     notes?: string
@@ -365,13 +368,21 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
     };
     await dbService.saveContainer(updated);
     setContainer(updated);
+
+    try {
+      const singleBackup = await dbService.exportSingleContainerBackup(containerId);
+      downloadSingleContainerBackupJson(singleBackup, updated.code);
+    } catch (err) {
+      console.error('Error descargando respaldo automático del contenedor:', err);
+    }
+
     triggerToast(
       'success',
-      `Descarga finalizada: ${
+      `Descarga finalizada (${
         newStatus === 'FINALIZADO_CORRECTO'
-          ? 'Finalizado Correctamente'
-          : 'Finalizado con Diferencias'
-      }`
+          ? 'Correcto'
+          : 'Con Diferencias'
+      }) y respaldo JSON descargado.`
     );
     await loadContainerData();
     onRefreshAll();
@@ -436,6 +447,11 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
               <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
                 CONTENEDOR ACTIVO
               </span>
+              {container.line && (
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+                  {container.line}
+                </span>
+              )}
               {container.physicalContainer && (
                 <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-100 text-blue-800 border border-blue-200">
                   Físico: {container.physicalContainer}
@@ -821,6 +837,13 @@ export const DownloadScreen: React.FC<DownloadScreenProps> = ({
         onClose={() => setIsFinalizeOpen(false)}
         onConfirmFinalize={handleConfirmFinalize}
         onReopenContainer={handleReopenContainer}
+        onDownloadExcelReport={() =>
+          exportContainerReport(container, stats, references, unidentified, movements)
+        }
+        onDownloadSingleJsonBackup={async () => {
+          const singleBackup = await dbService.exportSingleContainerBackup(containerId);
+          downloadSingleContainerBackupJson(singleBackup, container.code);
+        }}
       />
 
       {/* 6. Report Export Modal */}

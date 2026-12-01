@@ -20,6 +20,7 @@ interface BackupRestoreModalProps {
   isOpen: boolean;
   onClose: () => void;
   onRestored: () => void;
+  onBackupExported?: (isoDate: string) => void;
 }
 
 type RestoreStrategy = 'SKIP_EXISTING' | 'OVERWRITE' | 'CLEAN_REPLACE';
@@ -28,6 +29,7 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
   isOpen,
   onClose,
   onRestored,
+  onBackupExported,
 }) => {
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
     null
@@ -64,6 +66,14 @@ export const BackupRestoreModal: React.FC<BackupRestoreModalProps> = ({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+
+      const nowIso = new Date().toISOString();
+      try {
+        localStorage.setItem('last_backup_at', nowIso);
+      } catch {
+        // ignore storage quota issues
+      }
+      onBackupExported?.(nowIso);
 
       setStatusMsg({
         type: 'success',

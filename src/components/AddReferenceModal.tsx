@@ -170,21 +170,23 @@ export const AddReferenceModal: React.FC<AddReferenceModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setExpectedPkgs((prev) => Math.max(0, prev - 1))}
-                  className="w-10 h-10 bg-white hover:bg-slate-100 border border-slate-300 rounded-l-lg font-bold text-slate-700 active:scale-95 text-base"
+                  className="w-12 h-12 bg-white hover:bg-slate-100 border border-slate-300 rounded-l-lg font-bold text-slate-800 active:scale-95 text-lg"
                 >
                   -
                 </button>
                 <input
                   type="number"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   min="0"
                   value={expectedPkgs}
                   onChange={(e) => setExpectedPkgs(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="flex-1 h-10 border-y border-slate-300 bg-white text-center font-mono font-bold text-base text-slate-900 focus:outline-none"
+                  className="flex-1 h-12 border-y border-slate-300 bg-white text-center font-mono font-bold text-base text-slate-900 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setExpectedPkgs((prev) => prev + 1)}
-                  className="w-10 h-10 bg-white hover:bg-slate-100 border border-slate-300 rounded-r-lg font-bold text-slate-700 active:scale-95 text-base"
+                  className="w-12 h-12 bg-white hover:bg-slate-100 border border-slate-300 rounded-r-lg font-bold text-slate-800 active:scale-95 text-lg"
                 >
                   +
                 </button>
@@ -203,21 +205,23 @@ export const AddReferenceModal: React.FC<AddReferenceModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setRegisteredPkgs((prev) => Math.max(0, prev - 1))}
-                  className="w-10 h-10 bg-white hover:bg-blue-50 border border-blue-300 rounded-l-lg font-bold text-blue-800 active:scale-95 text-base"
+                  className="w-12 h-12 bg-white hover:bg-blue-50 border border-blue-300 rounded-l-lg font-bold text-blue-800 active:scale-95 text-lg"
                 >
                   -
                 </button>
                 <input
                   type="number"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   min="0"
                   value={registeredPkgs}
                   onChange={(e) => setRegisteredPkgs(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                  className="flex-1 h-10 border-y border-blue-300 bg-white text-center font-mono font-bold text-base text-blue-950 focus:outline-none"
+                  className="flex-1 h-12 border-y border-blue-300 bg-white text-center font-mono font-bold text-base text-blue-950 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setRegisteredPkgs((prev) => prev + 1)}
-                  className="w-10 h-10 bg-white hover:bg-blue-50 border border-blue-300 rounded-r-lg font-bold text-blue-800 active:scale-95 text-base"
+                  className="w-12 h-12 bg-white hover:bg-blue-50 border border-blue-300 rounded-r-lg font-bold text-blue-800 active:scale-95 text-lg"
                 >
                   +
                 </button>
@@ -267,14 +271,14 @@ export const AddReferenceModal: React.FC<AddReferenceModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-all"
+              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-all min-h-[44px]"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={isSubmitting || !!duplicateItem || !normalizedInput}
-              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-md shadow-blue-600/20 flex items-center gap-1.5 transition-all active:scale-95"
+              className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold shadow-md shadow-blue-600/20 flex items-center gap-1.5 transition-all active:scale-95 min-h-[48px]"
             >
               <PackagePlus className="w-4 h-4" />
               <span>{isSubmitting ? 'Guardando...' : 'GUARDAR REFERENCIA EN CONTENEDOR'}</span>

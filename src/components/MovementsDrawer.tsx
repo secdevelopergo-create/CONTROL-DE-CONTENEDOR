@@ -64,7 +64,15 @@ export const MovementsDrawer: React.FC<MovementsDrawerProps> = ({
             INESPERADO +{qty}
           </span>
         );
+      case 'MANUAL_ADD_REF':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-900">
+            <Plus className="w-3 h-3" />
+            ALTA MANUAL +{qty}
+          </span>
+        );
       case 'UNDO':
+      case 'COMPENSATING_UNDO':
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800">
             <RotateCcw className="w-3 h-3" />

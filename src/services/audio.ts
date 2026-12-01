@@ -1,13 +1,15 @@
-// Web Audio API synthesizer for operational warehouse feedback with clear acoustic differentiation
+// Web Audio API synthesizer + tactile vibration feedback for operational warehouse use
 
 class SoundEffects {
   private ctx: AudioContext | null = null;
   public enabled: boolean = true;
 
   constructor() {
-    const saved = localStorage.getItem('sound_enabled');
-    if (saved !== null) {
-      this.enabled = saved === 'true';
+    if (typeof window !== 'undefined') {
+      const saved = localStorage.getItem('sound_enabled');
+      if (saved !== null) {
+        this.enabled = saved === 'true';
+      }
     }
   }
 
@@ -15,6 +17,16 @@ class SoundEffects {
     this.enabled = !this.enabled;
     localStorage.setItem('sound_enabled', String(this.enabled));
     return this.enabled;
+  }
+
+  private vibrate(pattern: number | number[]) {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(pattern);
+      }
+    } catch {
+      // Vibration API not supported or blocked
+    }
   }
 
   private initCtx() {
@@ -29,8 +41,9 @@ class SoundEffects {
     }
   }
 
-  // 1. Normal scan success (+1, +N): Pleasant, crisp ascending chime
+  // 1. Normal scan success (+1, +N): Pleasant, crisp ascending chime + short vibration
   playScanSuccess() {
+    this.vibrate(35);
     if (!this.enabled) return;
     try {
       this.initCtx();
@@ -56,8 +69,9 @@ class SoundEffects {
     }
   }
 
-  // 2. Reference COMPLETE (all packages accounted for): Celebratory 4-note major fanfare
+  // 2. Reference COMPLETE (all packages accounted for): Celebratory 4-note major fanfare + double vibration
   playItemComplete() {
+    this.vibrate([45, 35, 65]);
     if (!this.enabled) return;
     try {
       this.initCtx();
@@ -93,15 +107,15 @@ class SoundEffects {
   }
 
   // 3. SOBRANTE Warning (Attempting or registering more packages than expected):
-  // Urgent harsh dual-pulse buzz
+  // Urgent harsh dual-pulse buzz + alert vibration
   playOverageWarning() {
+    this.vibrate([80, 40, 80]);
     if (!this.enabled) return;
     try {
       this.initCtx();
       if (!this.ctx) return;
 
       const now = this.ctx.currentTime;
-      // Pulse 1
       const osc1 = this.ctx.createOscillator();
       const gain1 = this.ctx.createGain();
       osc1.type = 'sawtooth';
@@ -114,7 +128,6 @@ class SoundEffects {
       osc1.start(now);
       osc1.stop(now + 0.1);
 
-      // Pulse 2 (urgent follow-up)
       const osc2 = this.ctx.createOscillator();
       const gain2 = this.ctx.createGain();
       osc2.type = 'sawtooth';
@@ -132,8 +145,8 @@ class SoundEffects {
   }
 
   // 4. UNIDENTIFIED Reference (Reference not in Excel manifest):
-  // Distinctive inquiring dissonant double-tone (alerts worker that item is unexpected)
   playUnidentifiedAlert() {
+    this.vibrate([60, 40, 60]);
     if (!this.enabled) return;
     try {
       this.initCtx();
@@ -145,7 +158,7 @@ class SoundEffects {
 
       osc.type = 'square';
       osc.frequency.setValueAtTime(370, now); // F#4
-      osc.frequency.setValueAtTime(466, now + 0.08); // A#4 (tritone / minor feel)
+      osc.frequency.setValueAtTime(466, now + 0.08); // A#4
 
       gain.gain.setValueAtTime(0.12, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
@@ -160,8 +173,9 @@ class SoundEffects {
     }
   }
 
-  // 5. UNDO operation: Soft descending tone
+  // 5. UNDO operation: Soft descending tone + short vibration
   playUndo() {
+    this.vibrate(25);
     if (!this.enabled) return;
     try {
       this.initCtx();

@@ -163,21 +163,23 @@ export const UnidentifiedModal: React.FC<UnidentifiedModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setExpectedPackages((prev) => Math.max(0, prev - 1))}
-                    className="w-10 h-10 bg-white hover:bg-slate-100 border border-slate-300 rounded-l-lg font-bold text-slate-700 text-base active:scale-95"
+                    className="w-12 h-12 bg-white hover:bg-slate-100 border border-slate-300 rounded-l-lg font-bold text-slate-800 text-lg active:scale-95"
                   >
                     -
                   </button>
                   <input
                     type="number"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
                     min="0"
                     value={expectedPackages}
                     onChange={(e) => setExpectedPackages(Math.max(0, parseInt(e.target.value, 10) || 0))}
-                    className="flex-1 h-10 border-y border-slate-300 bg-white text-center font-mono font-bold text-base text-slate-900 focus:outline-none"
+                    className="flex-1 h-12 border-y border-slate-300 bg-white text-center font-mono font-bold text-base text-slate-900 focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={() => setExpectedPackages((prev) => prev + 1)}
-                    className="w-10 h-10 bg-white hover:bg-slate-100 border border-slate-300 rounded-r-lg font-bold text-slate-700 text-base active:scale-95"
+                    className="w-12 h-12 bg-white hover:bg-slate-100 border border-slate-300 rounded-r-lg font-bold text-slate-800 text-lg active:scale-95"
                   >
                     +
                   </button>
@@ -193,12 +195,14 @@ export const UnidentifiedModal: React.FC<UnidentifiedModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setPackages((prev) => Math.max(1, prev - 1))}
-                  className="w-10 h-10 bg-white hover:bg-slate-100 border border-slate-300 rounded-l-lg font-bold text-slate-700 text-base active:scale-95"
+                  className="w-12 h-12 bg-white hover:bg-slate-100 border border-slate-300 rounded-l-lg font-bold text-slate-800 text-lg active:scale-95"
                 >
                   -
                 </button>
                 <input
                   type="number"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   min="1"
                   value={packages}
                   onChange={(e) => {
@@ -208,7 +212,7 @@ export const UnidentifiedModal: React.FC<UnidentifiedModalProps> = ({
                       setExpectedPackages(val);
                     }
                   }}
-                  className="flex-1 h-10 border-y border-slate-300 bg-white text-center font-mono font-bold text-base text-slate-900 focus:outline-none"
+                  className="flex-1 h-12 border-y border-slate-300 bg-white text-center font-mono font-bold text-base text-slate-900 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -219,7 +223,7 @@ export const UnidentifiedModal: React.FC<UnidentifiedModalProps> = ({
                       setExpectedPackages(next);
                     }
                   }}
-                  className="w-10 h-10 bg-white hover:bg-slate-100 border border-slate-300 rounded-r-lg font-bold text-slate-700 text-base active:scale-95"
+                  className="w-12 h-12 bg-white hover:bg-slate-100 border border-slate-300 rounded-r-lg font-bold text-slate-800 text-lg active:scale-95"
                 >
                   +
                 </button>
@@ -246,14 +250,14 @@ export const UnidentifiedModal: React.FC<UnidentifiedModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold"
+              className="px-4 py-2.5 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold min-h-[44px]"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className={`px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-1.5 transition-all active:scale-95 ${
+              className={`px-5 py-2.5 rounded-xl text-white text-xs font-bold shadow-md flex items-center gap-1.5 transition-all active:scale-95 min-h-[48px] ${
                 mode === 'OFFICIAL_REF'
                   ? 'bg-blue-600 hover:bg-blue-700 shadow-blue-600/20'
                   : 'bg-amber-600 hover:bg-amber-700 shadow-amber-600/20'
