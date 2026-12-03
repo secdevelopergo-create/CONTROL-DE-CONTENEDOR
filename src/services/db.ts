@@ -388,6 +388,44 @@ class IndexedDBStorage {
           const allContainers = (getAllReq.result as Container[]) || [];
           const now = new Date().toISOString();
 
+          // Correct swapped names on already-preloaded containers in IndexedDB without touching counts or history
+          const oldCont4AsCont4 = allContainers.find(
+            (c) =>
+              (c.id === 'initial_cont4_UDC260925-2' ||
+                (c.documentNumber && normalizeContainerCode(c.documentNumber) === 'UDC260925-2')) &&
+              normalizeContainerCode(c.code) === 'CONTENEDOR-4'
+          );
+          const oldCont5AsCont5 = allContainers.find(
+            (c) =>
+              (c.id === 'initial_cont5_UDC260939' ||
+                (c.documentNumber && normalizeContainerCode(c.documentNumber) === 'UDC260939')) &&
+              normalizeContainerCode(c.code) === 'CONTENEDOR-5'
+          );
+
+          const swapIds = new Set(
+            [oldCont4AsCont4?.id, oldCont5AsCont5?.id].filter((id): id is string => Boolean(id))
+          );
+
+          if (oldCont4AsCont4) {
+            const hasConflictFor5 = allContainers.some(
+              (c) => !swapIds.has(c.id) && normalizeContainerCode(c.code) === 'CONTENEDOR-5'
+            );
+            if (!hasConflictFor5) {
+              oldCont4AsCont4.code = 'CONTENEDOR 5';
+              cStore.put(oldCont4AsCont4);
+            }
+          }
+
+          if (oldCont5AsCont5) {
+            const hasConflictFor4 = allContainers.some(
+              (c) => !swapIds.has(c.id) && normalizeContainerCode(c.code) === 'CONTENEDOR-4'
+            );
+            if (!hasConflictFor4) {
+              oldCont5AsCont5.code = 'CONTENEDOR 4';
+              cStore.put(oldCont5AsCont5);
+            }
+          }
+
           for (const { spec, normalizedItems } of validatedSpecs) {
             const specCodeNorm = normalizeContainerCode(spec.code);
             const specDocNorm = spec.documentNumber

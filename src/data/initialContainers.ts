@@ -267,7 +267,7 @@ R-26025|1|1200|1200|7 PCS HERRAMIENTAS DE BELLEZA POLIURETANO
 export const INITIAL_CONTAINERS: InitialContainerSpec[] = [
   {
     id: 'initial_cont4_UDC260925-2',
-    code: 'CONTENEDOR 4',
+    code: 'CONTENEDOR 5',
     documentNumber: 'UDC260925-2',
     physicalContainer: 'UETU8020134',
     line: 'Juguetes',
@@ -280,7 +280,7 @@ export const INITIAL_CONTAINERS: InitialContainerSpec[] = [
   },
   {
     id: 'initial_cont5_UDC260939',
-    code: 'CONTENEDOR 5',
+    code: 'CONTENEDOR 4',
     documentNumber: 'UDC260939',
     physicalContainer: 'EGHU9574640',
     line: 'Juguetes',
